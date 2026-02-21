@@ -128,6 +128,22 @@ export class CanvaService {
     return await this.executeAutofill(token, TEMPLATE_ID, fillData);
   }
 
+  async generateFolderDesignSync(authHeader: string, imageUrl: string): Promise<CanvaDesignResult> {
+    if (!authHeader) throw new UnauthorizedException('Falta token');
+    const token = authHeader.replace('Bearer ', '').trim();
+    const TEMPLATE_ID = 'EAHB-Rb6qeQ';
+
+    this.logger.log(`starting folder sync design... image=${imageUrl}`);
+
+    const assetId = await this.processImageUpload(token, imageUrl, `folder_img`);
+
+    const fillData: Record<string, any> = {
+      IMAGEN: { type: 'image', asset_id: assetId },
+    };
+
+    return await this.executeAutofill(token, TEMPLATE_ID, fillData);
+  }
+
   private async processImageUpload(
     token: string,
     url: string,

@@ -48,6 +48,14 @@ export class CanvaController {
     return await this.canvaService.generateDesignSync(authHeader, dto.imageUrls, dto.patron);
   }
 
+  @Post('generate-folder')
+  @ApiOperation({ summary: 'Generate a single design for folder template synchronously' })
+  @ApiBearerAuth('access-token')
+  @ApiResponse({ status: 201, description: 'Design generated' })
+  async generateFolder(@Headers('authorization') authHeader: string, @Body() dto: { imageUrl: string }) {
+    return await this.canvaService.generateFolderDesignSync(authHeader, dto.imageUrl);
+  }
+
   @Post('export')
   @ApiOperation({ summary: 'Export results to Google Sheet' })
   @ApiBearerAuth('access-token')
