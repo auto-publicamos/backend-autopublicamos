@@ -23,8 +23,6 @@ export class CanvaService {
     res.redirect(callbackUrl);
   }
 
-  // ... (handleAuthCallback is fine)
-
   async refreshAccessToken(refreshToken: string): Promise<{ accessToken: string; refreshToken?: string }> {
     const clientId = this.configService.get('CANVA_CLIENT_ID');
     const clientSecret = this.configService.get('CANVA_CLIENT_SECRET');
@@ -89,13 +87,18 @@ export class CanvaService {
     }
   }
 
-  async generateDesignSync(authHeader: string, imageUrls: string[], patron: number[]): Promise<CanvaDesignResult> {
+  async generateDesignSync(
+    authHeader: string,
+    imageUrls: string[],
+    patron: number[],
+    googleRefreshToken?: string,
+  ): Promise<CanvaDesignResult> {
     if (!authHeader) throw new UnauthorizedException('Falta token');
     const token = authHeader.replace('Bearer ', '').trim();
     const TEMPLATE_ID = 'EAG_Wa4xSzg';
     const SLIDES_TOTAL = 35;
 
-    this.logger.log(`starting sync design... images=${imageUrls.length}, patron=${patron.length}`);
+    this.logger.log(`starting sync design... images=${imageUrls.length}, patron=${patron.length}. googleRefreshToken present: ${!!googleRefreshToken}`);
 
     // 1. Identify Unique Images to Upload
     const uniqueIndices = new Set(patron);
@@ -106,7 +109,7 @@ export class CanvaService {
     for (const idx of neededIndices) {
       try {
         const url = imageUrls[idx];
-        const assetId = await this.processImageUpload(token, url, `img_${idx}`);
+        const assetId = await this.processImageUpload(token, url, `img_${idx}`, undefined, googleRefreshToken);
         uploadedAssets.set(idx, assetId);
       } catch (error) {
         this.logger.error(`Error uploading image index ${idx}: ${error.message}`);
@@ -125,17 +128,26 @@ export class CanvaService {
     }
 
     // 3. Execute Autofill
+    if (Object.keys(fillData).length === 0) {
+      this.logger.error('No images were successfully uploaded. fillData is empty.');
+      throw new Error('No se pudo subir ninguna imagen correctamente a Canva.');
+    }
+
     return await this.executeAutofill(token, TEMPLATE_ID, fillData);
   }
 
-  async generateFolderDesignSync(authHeader: string, imageUrl: string): Promise<CanvaDesignResult> {
+  async generateFolderDesignSync(
+    authHeader: string,
+    imageUrl: string,
+    googleRefreshToken?: string,
+  ): Promise<CanvaDesignResult> {
     if (!authHeader) throw new UnauthorizedException('Falta token');
     const token = authHeader.replace('Bearer ', '').trim();
     const TEMPLATE_ID = 'EAHB-Rb6qeQ';
 
     this.logger.log(`starting folder sync design... image=${imageUrl}`);
 
-    const assetId = await this.processImageUpload(token, imageUrl, `folder_img`);
+    const assetId = await this.processImageUpload(token, imageUrl, `folder_img`, undefined, googleRefreshToken);
 
     const fillData: Record<string, any> = {
       IMAGEN: { type: 'image', asset_id: assetId },
@@ -144,21 +156,59 @@ export class CanvaService {
     return await this.executeAutofill(token, TEMPLATE_ID, fillData);
   }
 
+  private extractDriveFileId(url: string): string | null {
+    if (!url) return null;
+    const match = url.match(/[?&]id=([^&#]+)/) || url.match(/\/d\/([^&#/]+)/);
+    return match ? match[1] : null;
+  }
+
   private async processImageUpload(
     token: string,
     url: string,
     prefix: string,
     logCb?: (m: string) => void,
+    googleRefreshToken?: string,
   ): Promise<string> {
-    const buffer = await this.downloadImageFromUrl(url);
-    const name = `${prefix}_${Date.now()}.jpg`;
+    const { buffer, mimeType } = await this.downloadImageFromUrl(url, googleRefreshToken);
+    
+    // Validar buffer
+    if (!buffer || buffer.length === 0) {
+      throw new Error(`Downloaded image is empty from URL: ${url}`);
+    }
+
+    const ext = mimeType.split('/')[1] || 'jpg';
+    const name = `${prefix}_${Date.now()}.${ext}`;
+
+    this.logger.log(`Uploading to Canva: ${name} [${buffer.length} bytes]`);
     return await this.uploadAsset(token, buffer, name, logCb);
   }
 
-  private async downloadImageFromUrl(url: string): Promise<Buffer> {
+  private async downloadImageFromUrl(
+    url: string,
+    googleRefreshToken?: string,
+  ): Promise<{ buffer: Buffer; mimeType: string }> {
+    const fileId = this.extractDriveFileId(url);
+
+    if (fileId && googleRefreshToken) {
+      this.logger.log(`[CanvaService] Detectado Drive fileId: ${fileId}. Usando refreshToken.`);
+      return await this.googleService.getImageBufferByRefreshToken(fileId, googleRefreshToken);
+    }
+
+    if (fileId && !googleRefreshToken) {
+      this.logger.warn(`[CanvaService] Detectado Drive fileId: ${fileId} pero NO hay googleRefreshToken. Probablemente fallará.`);
+    }
+
     const res = await fetch(url);
-    if (!res.ok) throw new Error(`Error descargando imagen: ${res.statusText}`);
-    return Buffer.from(await res.arrayBuffer());
+    if (!res.ok) throw new Error(`Error descargando imagen exterior: ${res.statusText}`);
+    const buffer = Buffer.from(await res.arrayBuffer());
+    const mimeType = res.headers.get('content-type') || 'image/jpeg';
+    
+    if (mimeType.includes('html')) {
+      const sample = buffer.toString('utf8').substring(0, 200);
+      this.logger.error(`[CanvaService] Error: Se descargó HTML en lugar de imagen. MimeType: ${mimeType}. Inicio: ${sample}`);
+    }
+
+    return { buffer, mimeType };
   }
 
   private async uploadAsset(

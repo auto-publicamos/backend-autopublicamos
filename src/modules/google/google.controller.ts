@@ -45,7 +45,7 @@ export class GoogleController {
   @ApiBearerAuth('access-token')
   @ApiHeader({ name: 'authorization' })
   @ApiResponse({ status: 200 })
-  getImages(@Headers('authorization') authHeader: string, @Query() query: GoogleDriveImagesDto) {
+  async getImages(@Headers('authorization') authHeader: string, @Query() query: GoogleDriveImagesDto) {
     return this.googleService.listImages(authHeader, query.folderId, query.pageToken, query.pageSize);
   }
 

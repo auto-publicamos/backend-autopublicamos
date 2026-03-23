@@ -19,4 +19,8 @@ export class GenerateDesignDto {
   @IsArray()
   @IsNotEmpty()
   patron: number[];
+
+  @ApiProperty({ required: false })
+  @IsString()
+  googleRefreshToken?: string;
 }

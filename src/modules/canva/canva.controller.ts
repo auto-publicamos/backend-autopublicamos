@@ -45,15 +45,18 @@ export class CanvaController {
   @ApiBearerAuth('access-token')
   @ApiResponse({ status: 201, description: 'Design generated' })
   async generate(@Headers('authorization') authHeader: string, @Body() dto: GenerateDesignDto) {
-    return await this.canvaService.generateDesignSync(authHeader, dto.imageUrls, dto.patron);
+    return await this.canvaService.generateDesignSync(authHeader, dto.imageUrls, dto.patron, dto.googleRefreshToken);
   }
 
   @Post('generate-folder')
   @ApiOperation({ summary: 'Generate a single design for folder template synchronously' })
   @ApiBearerAuth('access-token')
   @ApiResponse({ status: 201, description: 'Design generated' })
-  async generateFolder(@Headers('authorization') authHeader: string, @Body() dto: { imageUrl: string }) {
-    return await this.canvaService.generateFolderDesignSync(authHeader, dto.imageUrl);
+  async generateFolder(
+    @Headers('authorization') authHeader: string,
+    @Body() dto: { imageUrl: string; googleRefreshToken?: string },
+  ) {
+    return await this.canvaService.generateFolderDesignSync(authHeader, dto.imageUrl, dto.googleRefreshToken);
   }
 
   @Post('export')

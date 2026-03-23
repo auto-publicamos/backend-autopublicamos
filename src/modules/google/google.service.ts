@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, UnauthorizedException, StreamableFile } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { google } from 'googleapis';
 import { GoogleDriveFile } from './models/google.model';
@@ -229,16 +229,15 @@ export class GoogleService {
       const headerRow = ['Nombre del Diseño', 'Enlace Canva'];
       const rows = data.map((item) => [item.name, item.url]);
       const values = [headerRow, ...rows];
+      const valuesToUpload = [headerRow, ...rows];
 
       // 3. Write Data
-      // Note: 'Sheet1' might be named 'Hoja 1' in Spanish accounts, or something else.
-      // Using 'A1' without sheet name usually works for the first sheet.
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range: 'A1',
         valueInputOption: 'RAW',
         requestBody: {
-          values: values,
+          values: valuesToUpload,
         },
       });
 
@@ -246,6 +245,80 @@ export class GoogleService {
     } catch (error) {
       console.error('Error creating sheet:', error);
       throw new Error('No se pudo crear la hoja de cálculo');
+    }
+  }
+
+  async getImageByRefreshToken(fileId: string, refreshToken: string): Promise<StreamableFile> {
+    const auth = new google.auth.OAuth2(
+      this.configService.get('GOOGLE_CLIENT_ID'),
+      this.configService.get('GOOGLE_CLIENT_SECRET'),
+      this.configService.get('GOOGLE_CALLBACK_URL'),
+    );
+
+    auth.setCredentials({ refresh_token: refreshToken });
+
+    try {
+      const drive = google.drive({ version: 'v3', auth });
+
+      const fileMetadata = await drive.files.get({
+        fileId: fileId,
+        fields: 'mimeType',
+      });
+
+      const response = await (drive.files.get(
+        { fileId, alt: 'media' },
+        { responseType: 'stream' },
+      ) as any);
+
+      return new StreamableFile(response.data, {
+        type: fileMetadata.data.mimeType || 'image/jpeg',
+      });
+    } catch (error) {
+      console.error('Error fetching image stream from Drive with refresh token:', error);
+      throw new Error('No se pudo obtener la imagen de Drive');
+    }
+  }
+
+  async getImageBufferByRefreshToken(fileId: string, refreshToken: string): Promise<{ buffer: Buffer; mimeType: string }> {
+    const auth = new google.auth.OAuth2(
+      this.configService.get('GOOGLE_CLIENT_ID'),
+      this.configService.get('GOOGLE_CLIENT_SECRET'),
+      this.configService.get('GOOGLE_CALLBACK_URL'),
+    );
+
+    auth.setCredentials({ refresh_token: refreshToken });
+
+    try {
+      const drive = google.drive({ version: 'v3', auth });
+
+      // Obtener metadatos primero para validar que el archivo existe y es accesible
+      const meta = await drive.files.get({ fileId, fields: 'mimeType, name' });
+      const mimeType = meta.data.mimeType || 'image/jpeg';
+
+      console.log(`Descargando imagen de Drive (${fileId}): ${meta.data.name} [${mimeType}]`);
+
+      const response = (await drive.files.get(
+        { fileId, alt: 'media' },
+        { responseType: 'arraybuffer' },
+      )) as any;
+
+      const buffer = Buffer.from(response.data);
+      console.log(`[GoogleService] Buffer descargado. Tamaño: ${buffer.length} bytes`);
+
+      if (buffer.length < 2000) {
+        const text = buffer.toString('utf8');
+        if (text.includes('<html') || text.includes('<!DOCTYPE html') || text.includes('error')) {
+          console.log(`[GoogleService] ALERTA: El contenido parece HTML o error: ${text.substring(0, 200)}`);
+          if (text.includes('error')) {
+            throw new Error(`Google API returned error JSON instead of media: ${text}`);
+          }
+        }
+      }
+
+      return { buffer, mimeType };
+    } catch (error) {
+      console.error('Error fetching image buffer from Drive:', error.message || error);
+      throw new Error(`No se pudo obtener el buffer de la imagen de Drive: ${error.message}`);
     }
   }
 }
